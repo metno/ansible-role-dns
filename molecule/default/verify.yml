@@ -8,7 +8,7 @@
     expected_search_domain: "foo.lan"
   tasks:
     - name: Testing RedHat
-      when: ansible_os_family | lower == "redhat"
+      when: ansible_facts['os_family'] | lower == "redhat"
       block:
         - name: Retrieve DNS servers and search domains
           ansible.builtin.command: cat /etc/resolv.conf
@@ -56,7 +56,7 @@
             success_msg: "The search domain is correct: {{ expected_search_domain }} is in {{ current_search_domains }}"
 
     - name: Testing Debian
-      when: ansible_os_family | lower == "debian"
+      when: ansible_facts['os_family'] | lower == "debian"
       block:
         - name: Retrieve DNS settings using resolvectl
           ansible.builtin.command: resolvectl status

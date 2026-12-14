@@ -1,60 +1,58 @@
 ---
-- name: Check if we are running supported os
-  ansible.builtin.assert:
-    fail_msg: "{{ role_name }} only supports ubuntu versions 22, 24, 26, centos versions 7, centos strem versions 8, rhel versions 8, 9!"
-    success_msg: "{{ role_name }} supports {{ ansible_distribution }} version {{ ansible_distribution_version }}"
-    quiet: "{{ not ansible_check_mode }}"
-    that:
-      ( ansible_distribution == "Ubuntu" and ansible_distribution_version|int in [22, 24, 26] )
-      or ( ansible_distribution == "CentOS" and ansible_distribution_major_version|int in [7, 8] )
-      or ( ansible_os_family == "RedHat" and ansible_distribution_major_version|int in [8, 9, 10] )
-      or ( ansible_distribution == "Fedora" and ansible_distribution_major_version|int in [38, 39] )
+# tasks file for ansible-role-dns
 
-## systemd-resolved
+- name: Gather service facts
+  ansible.builtin.service_facts:
 
-- name: Check if systemd-resolved config exists
+- name: Check for systemd-resolved configuration file
   ansible.builtin.stat:
     path: /etc/systemd/resolved.conf
-  register: systemd_resolved_config
-  check_mode: false
+  register: dns_resolved_conf
 
-- name: Update DNS servers for systemd-resolvd
-  ansible.builtin.include_tasks:
-    file: 'systemd-resolved.yml'
-  when: systemd_resolved_config.stat.exists | bool
-
-## network-manager
-
-- name: Check if network manager exists
+- name: Check for NetworkManager configuration file
   ansible.builtin.stat:
-    path: /etc/NetworkManager/conf.d
-  register: network_manager_config
-  check_mode: false
+    path: /etc/NetworkManager/NetworkManager.conf
+  register: dns_nm_conf
 
-- name: Configure network manager
-  ansible.builtin.include_tasks:
-    file: 'network-manager.yml'
-  when: network_manager_config.stat.exists
+- name: Check for resolvconf configuration file
+  ansible.builtin.stat:
+    path: /etc/resolvconf/resolv.conf.d/head
+  register: dns_resolvconf_conf
 
-## resolvconf and others
+- name: Determine active DNS management backend
+  ansible.builtin.set_fact:
+    dns_backend: >-
+      {%- if dns_resolved_conf.stat.exists
+          and ('systemd-resolved.service' in ansible_facts.services)
+          and (ansible_facts.services['systemd-resolved.service'].status == 'enabled') -%}
+        systemd-resolved
+      {%- elif dns_nm_conf.stat.exists
+          and ('NetworkManager.service' in ansible_facts.services)
+          and (ansible_facts.services['NetworkManager.service'].status == 'enabled') -%}
+        network-manager
+      {%- elif dns_resolvconf_conf.stat.exists -%}
+        resolvconf
+      {%- else -%}
+        resolv-file
+      {%- endif -%}
 
-- name: Check if network manager runs
-  ansible.builtin.shell: pgrep NetworkManager
-  failed_when: false
-  changed_when: false
-  register: network_manager_running
-  check_mode: false
+- name: Configure DNS via systemd-resolved
+  ansible.builtin.include_tasks: systemd-resolved.yml
+  when: dns_backend == 'systemd-resolved'
 
-- name: Check if systemd-resolve runs
-  ansible.builtin.shell: pgrep systemd-resolve
-  failed_when: false
-  changed_when: false
-  register: systemd_resolved_running
-  check_mode: false
+- name: Configure DNS via NetworkManager
+  ansible.builtin.include_tasks: network-manager.yml
+  when: dns_backend == 'network-manager'
 
-- name: Resolvconf configuration
-  ansible.builtin.include_tasks:
-    file: 'resolvconf.yml'
-  when:
-    - network_manager_running.rc != 0
-    - systemd_resolved_running.rc != 0
+- name: Configure DNS via resolvconf
+  ansible.builtin.include_tasks: resolvconf.yml
+  when: dns_backend == 'resolvconf'
+
+- name: Configure /etc/resolv.conf directly
+  ansible.builtin.template:
+    src: resolv.conf
+    dest: /etc/resolv.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: dns_backend == 'resolv-file'
