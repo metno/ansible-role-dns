@@ -4,7 +4,7 @@
   ansible.builtin.package:
     name: resolvconf
     state: absent
-  when: ansible_distribution|lower != "fedora"
+  when: ansible_facts['distribution'] | lower != "fedora"
 
 - name: Distribute resolv.conf template
   ansible.builtin.template:
